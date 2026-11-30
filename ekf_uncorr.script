@@ -1,0 +1,136 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%        GMAT script to create an ephemeris using
+%        an Extended Kalman Filter and Smoother
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%   Spacecraft Object
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create Spacecraft sat
+sat.DisplayStateType = Keplerian
+sat.SMA = 7000
+sat.ECC = 0.01
+sat.INC = 30
+sat.RAAN = 45
+sat.AOP = 90
+sat.TA = 180
+sat.DateFormat = 'UTCGregorian'
+sat.Epoch = '1 May 2012 00:00:00.000'
+sat.AddHardware = {GpsReceiver, GpsAntenna};
+sat.Id = '555';
+sat.SolveFors = {CartesianState}
+
+
+%   GPS
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create Antenna GpsAntenna
+Create Receiver GpsReceiver
+GpsReceiver.PrimaryAntenna = GpsAntenna
+GpsReceiver.Id             = 800
+GpsReceiver.ErrorModels    = {PosVecModel}
+Create ErrorModel PosVecModel
+PosVecModel.Type       = 'GPS_PosVec'
+PosVecModel.NoiseSigma = 0.001
+
+
+%   Force Model
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create ForceModel LEOprop_ForceModel
+LEOprop_ForceModel.CentralBody = Earth
+LEOprop_ForceModel.PrimaryBodies = {Earth}
+LEOprop_ForceModel.PointMasses = {Luna, Sun}
+LEOprop_ForceModel.SRP = On
+LEOprop_ForceModel.GravityField.Earth.Degree = 4
+LEOprop_ForceModel.GravityField.Earth.Order = 4
+LEOprop_ForceModel.GravityField.Earth.PotentialFile = 'JGM2.cof'
+LEOprop_ForceModel.Drag.AtmosphereModel = JacchiaRoberts
+LEOprop_ForceModel.Drag.F107 = 150
+LEOprop_ForceModel.Drag.F107A = 150
+LEOprop_ForceModel.ErrorControl = None
+
+
+%   Propagator
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create Propagator LEOprop
+GMAT LEOprop.FM = LEOprop_ForceModel
+
+
+%   Report File
+%%%%%%%%%%%%%%%%%%%%%%%%
+%Create ReportFile rep
+%rep.Add = {sat.UTCModJulian, sat.Earth.Altitude, ...
+%sat.Earth.RMAG, sat.Earth.ECC, sat.X, sat.Y, ...
+%sat.Z, sat.VX, sat.VY, sat.VZ}
+
+%   Tracking File
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create TrackingFileSet Data;
+
+Data.AddTrackingConfig       = {{sat.GpsReceiver}, 'GPS_PosVec'}
+Data.FileName                = {'spacecraft_data_lhs_uncorr.gmd'}
+Data.RampTable               = {}
+Data.UseLightTime            = False
+Data.UseRelativityCorrection = False
+Data.UseETminusTAI           = True
+Data.DataFilters             = {}
+
+%   Estimator
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create ExtendedKalmanFilter EKF
+
+EKF.ShowProgress         = True
+EKF.ReportFile           = 'Ex_FilterSmoother_GpsPosVec_Filter_uc.txt'
+EKF.Measurements         = {Data}
+EKF.Propagator           = LEOprop
+EKF.ShowAllResiduals     = On
+EKF.DataFilters          = {}
+EKF.OutputWarmStartFile  = 'Ex_FilterSmoother_GpsPosVec.csv'
+
+Create Smoother FPS;
+
+FPS.Filter               = EKF
+FPS.ShowProgress         = True
+FPS.ShowAllResiduals     = On
+FPS.ReportFile           = 'Ex_FilterSmoother_GpsPosVec_Smoother_uc.txt'
+
+
+%   Ephemeris Files
+%%%%%%%%%%%%%%%%%%%%%%%%
+Create EphemerisFile FilterEphem
+
+FilterEphem.Spacecraft          = sat
+FilterEphem.Filename            = 'filter_uc.e'
+FilterEphem.FileFormat          = 'STK-TimePosVel'
+FilterEphem.IncludeCovariance   = 'Position'
+FilterEphem.CoordinateSystem    = EarthMJ2000Eq
+FilterEphem.WriteEphemeris      = False
+
+Create EphemerisFile SmootherEphem
+
+SmootherEphem.Spacecraft        = sat
+SmootherEphem.Filename          = 'smoother_uc.e'
+SmootherEphem.FileFormat        = 'STK-TimePosVel'
+SmootherEphem.IncludeCovariance = 'Position'
+SmootherEphem.CoordinateSystem  = EarthMJ2000Eq
+SmootherEphem.WriteEphemeris    = False
+
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%
+%   Mission Sequence
+%%%%%%%%%%%%%%%%%%%%%%%%
+
+BeginMissionSequence
+
+% Declare sat, Subscribers and other objects as Global:
+Global sat
+Global LEOprop_ForceModel
+
+Toggle FilterEphem On
+RunEstimator EKF
+Toggle FilterEphem Off
+
+Toggle SmootherEphem On
+RunSmoother FPS
+Toggle SmootherEphem Off
